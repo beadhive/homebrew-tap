@@ -17,59 +17,47 @@ brew "beadhive"
 
 For the desktop app cask, see "Installing beadhive-app" below.
 
+## What `beadhive` installs
+
+The standalone `bh`: beadhive's prebuilt Rust front door, poured from a bottle. It installs its
+Python payload on first run with brew's `uv` (a dependency of the formula, 0.12.1 or later),
+into `~/.beadhive/payload/<version>` (`$BH_HOME/payload/<version>` when `BH_HOME` is set), so the
+first `bh` of each version needs network access to PyPI once. `bh-mcp`, `bh-host-daemon`,
+`beadlog` and `beadhive-frame-bridge` are links to the same binary.
+
+Bottles: `arm64_sonoma` (poured on macOS 14 and every later release), `arm64_linux` and
+`x86_64_linux`. Intel Macs are not supported (the payload cannot install there). On an Apple
+Silicon Mac older than Sonoma, `brew install` installs the same prebuilt binary from the release
+archive; nothing is ever compiled.
+
 ## Releasing a new version
 
-`beadhive` releases are cut manually (tag push in `beadhive/beadhive` triggers its own PyPI
-Trusted Publisher workflow). Once that's landed, promote it to this tap:
+Automatic. beadhive's release workflow (`release.yml` in beadhive/beadhive) builds the `bh` dist
+archives, repacks them into bottles (`scripts/brew-bottle.py` there), attests all of them,
+publishes them on the beadhive GitHub Release `v<version>` together with the archives and the
+checksum list, and only then dispatches `beadhive-release` here with the formula data. `bump.yml`
+renders it into `Formula/beadhive.rb` (`scripts/promote-shim-release.py`: the checksum list's
+`url`, each platform's `shim` resource and the `bottle do` block) and opens a bump PR. Nothing is
+built or bottled in this repo.
+
+By hand, from the formula data a release produced (the JSON `brew-bottle.py manifest` writes):
 
 ```sh
-just promote 0.2.0
+just promote formula-data.json
 ```
 
-This verifies the version is actually live + installable on PyPI (not just "the tag was
-pushed"), updates `Formula/beadhive.rb`'s `url`/`sha256`, rebuilds from source locally, and
-runs `brew test` + `brew audit`. It does not commit or push — review the diff yourself, then:
+This renders the formula, pours the release's bottle, and runs `brew test` + `brew audit`. It
+does not commit or push — review the diff yourself, then commit and push.
 
-```sh
-git add Formula/beadhive.rb && git commit -m "beadhive 0.2.0" && git push
-```
-
-If `beadhive`'s own dependencies changed in the release, the `resource` blocks (transitive
-deps) need regenerating too — see `scripts/pypi-bootstrap.sh`'s sibling process in
-`beadhive/infra`, or re-run the sdist-resolution approach used to author them originally
-(`pip install --dry-run --report=...` against the new version, then look up each resolved
-package's sdist via `https://pypi.org/pypi/<name>/<version>/json`).
-
-## Bottling
-
-`.github/workflows/tests.yml` builds + bottles every PR automatically (read-only, so it's
-unaffected by the note below). `.github/workflows/publish.yml` (`brew pr-pull`, which would
-insert the `bottle do ... end` block and push to `main`) is **not currently wired up** — the
-`beadhive` GitHub org enforces read-only default workflow permissions, which is a hard ceiling
-no repo can override upward, so `GITHUB_TOKEN` can't push. Until that's revisited (a PAT-backed
-secret would restore full automation without touching org policy), bottling is manual:
-
-```sh
-just bottle
-```
-
-This builds a bottle for the current formula version, hosts it as a GitHub Release asset on
-this repo, inserts the `bottle do ... end` block, and reinstalls to verify the bottle
-downloads and works. Run it after `just promote` has landed and been pushed. Does not commit —
-review the diff yourself, then `git add Formula/beadhive.rb && git commit -m "bottle: beadhive
-0.2.0" && git push`.
-
-**This repo must be public** for the bottle to actually be fetchable — GitHub 404s
-unauthenticated requests (including plain `brew install` and any external `brew tap`) against
-release assets on a private repo, indistinguishably from a missing asset. This is also why
-`Casks/beadhive-app.rb`'s `url` points at *this* repo's releases rather than beadhive-app's:
-beadhive-app is private, so its own release assets would 404 the same way.
+The former from-source virtualenv formula (and its `resource` blocks, `just bottle` and
+`scripts/promote-pypi-version.py`) is retired: bottles come from the release.
 
 ## Promoting a new beadhive-app version
 
 beadhive-app releases are cut manually, from a Mac (`just release <version>` in
 `beadhive-app`), which builds the universal DMG and uploads it as a release asset on *this*
-repo (see the mechanism note under "Bottling" above). Once that's landed, promote it to this
+repo (beadhive-app is private, so its own release assets would 404 unauthenticated downloads;
+this repo must stay public for the same reason). Once that's landed, promote it to this
 tap's cask:
 
 ```sh
