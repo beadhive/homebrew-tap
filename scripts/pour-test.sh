@@ -7,7 +7,8 @@ set -euo pipefail
 brew trust beadhive/tap || true
 brew install beadhive/tap/beadhive
 receipt="$(brew --prefix beadhive/tap/beadhive)/INSTALL_RECEIPT.json"
-if ! grep -Eq '"poured_from_bottle": *true' "$receipt"; then
+if ! grep -Eq '"poured_from_bottle": *true' "${receipt}"
+then
   echo "::error::beadhive was not poured from its bottle"
   exit 1
 fi

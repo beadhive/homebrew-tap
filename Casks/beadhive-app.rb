@@ -24,7 +24,7 @@ cask "beadhive-app" do
   # upgrade` skip this cask unless run with --greedy -- correct only once
   # the Tauri updater (bh-app-tqc) ships versions; before that it would
   # silently never update an alpha tester.
-  depends_on macos: :big_sur
+  depends_on :macos
 
   app "Beadhive.app"
 
