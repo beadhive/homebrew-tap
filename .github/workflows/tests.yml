@@ -1,16 +1,24 @@
 name: brew test-bot
 
+# This tap takes no pull requests: bump.yml commits a release's formula straight
+# to main once it has poured on every bottled platform, and humans push. So this
+# runs on every push to main, and on demand, as the after-the-fact check that
+# main still pours.
 on:
   push:
     branches:
       - main
-  pull_request:
+  workflow_dispatch:
 
 jobs:
   test-bot:
     strategy:
+      fail-fast: false
       matrix:
-        os: [ macos-15-intel, macos-26 ]
+        # Apple Silicon only on macOS: the formula refuses Intel Macs (beadhive
+        # ADR A2). There is no arm64 Linux leg here; beadhive's release smokes
+        # its arm64 Linux shim on a native runner before the bump is dispatched.
+        os: [ macos-26 ]
         include:
           - os: ubuntu-latest
             container:
@@ -19,10 +27,7 @@ jobs:
     runs-on: ${{ matrix.os }}
     container: ${{ matrix.container }}
     permissions:
-      actions: read
-      checks: read
       contents: read
-      pull-requests: read
     steps:
       - name: Set up Homebrew
         id: set-up-homebrew
@@ -42,12 +47,9 @@ jobs:
       - run: brew test-bot --only-setup
 
       - run: brew test-bot --only-tap-syntax
-      - run: brew test-bot --only-formulae
-        if: github.event_name == 'pull_request'
 
-      - name: Upload bottles as artifact
-        if: always() && github.event_name == 'pull_request'
-        uses: actions/upload-artifact@v7
-        with:
-          name: bottles_${{ matrix.os }}
-          path: '*.bottle.*'
+      # The bottles are beadhive's, repacked from its attested dist archives and
+      # already on its GitHub Release: nothing is built or bottled here. Pour the
+      # formula's own bottle, prove it was poured, and run its `test do`.
+      - name: Pour the release's bottle and test it
+        run: '"$(brew --repository beadhive/tap)/scripts/pour-test.sh"'

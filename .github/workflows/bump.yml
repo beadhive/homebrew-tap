@@ -1,109 +1,178 @@
-# Opens a version-bump PR when a new beadhive release lands on PyPI.
+# Lands a beadhive release's formula on this tap: render, pour, then commit.
+# No pull request (beadhive does not use them).
 #
-# Triggered by repository_dispatch (event `pypi-release`) from the beadhive
-# repo's release workflow, or manually via workflow_dispatch. The PR is
-# opened with a beadhive-automation app token instead of GITHUB_TOKEN so the
-# resulting PR still triggers test-bot CI (PRs created with GITHUB_TOKEN
-# don't trigger workflows). App creds provisioned via infra tofu.
+# Triggered by repository_dispatch (event `beadhive-release`) from the beadhive
+# repo's release workflow, after its `publish` and `github-release` jobs: the
+# client_payload IS the formula data (beadhive scripts/brew-bottle.py
+# `manifest`: version, the bottles' root_url and sha256s, the checksum list and
+# each platform's archive). Or manually via workflow_dispatch with that JSON.
+#
+# Nothing is built or bottled here: the bottles were repacked from beadhive's
+# attested dist archives and are already on its GitHub Release.
+#
+# 1. render: scripts/promote-shim-release.py renders the data into the formula
+#    (it validates every field) and hands the result on as an artifact.
+# 2. pour: on every bottled platform with a hosted runner, the rendered formula
+#    is poured from its bottle and `brew test`ed (scripts/pour-test.sh).
+# 3. commit: only if every pour is green, the beadhive-automation app commits
+#    exactly that file to the branch this run started on, through the GraphQL
+#    createCommitOnBranch API. GitHub signs the commit (main's ruleset requires
+#    signed commits), and expectedHeadOid refuses it if the branch moved since
+#    the run started, so a racing push is never overwritten.
+#
+# A repository_dispatch always runs on the default branch (main). A
+# workflow_dispatch on another branch commits to that branch, which is how the
+# flow is rehearsed without touching main.
 name: bump formula
 
 on:
   repository_dispatch:
     types:
-      - pypi-release
+      - beadhive-release
   workflow_dispatch:
     inputs:
-      version:
-        description: PyPI version to promote (blank = latest stable)
-        required: false
+      formula_data:
+        description: The release's formula data (JSON from brew-bottle.py manifest)
+        required: true
+
+concurrency:
+  group: bump-formula-${{ github.ref_name }}
+  cancel-in-progress: false
 
 jobs:
-  bump:
+  render:
     runs-on: ubuntu-latest
     permissions:
       contents: read
+    outputs:
+      version: ${{ steps.render.outputs.version }}
+      changed: ${{ steps.render.outputs.changed }}
     steps:
       - name: Checkout tap
         uses: actions/checkout@v5
         with:
-          # create-pull-request authenticates with the app token; checkout's
-          # persisted header would collide (git 400 "Duplicate header").
           persist-credentials: false
 
-      - name: Resolve version
-        id: version
+      # The payload goes through an environment variable and a file, never into
+      # the script text; promote-shim-release.py validates every field.
+      - name: Render the formula from the release's formula data
+        id: render
         env:
-          VERSION: ${{ github.event.client_payload.version || inputs.version }}
-        run: echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          DISPATCHED: ${{ toJSON(github.event.client_payload) }}
+          MANUAL: ${{ inputs.formula_data }}
+        run: |
+          data="$RUNNER_TEMP/formula-data.json"
+          if [ "${GITHUB_EVENT_NAME}" = "workflow_dispatch" ]; then
+            printf '%s' "$MANUAL" > "$data"
+          else
+            printf '%s' "$DISPATCHED" > "$data"
+          fi
+          python3 scripts/promote-shim-release.py "$data"
+          version="$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["version"])' "$data")"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          if git diff --quiet -- Formula/beadhive.rb; then
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::Formula/beadhive.rb already matches beadhive $version; nothing to land."
+          else
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+            git diff --stat -- Formula/beadhive.rb
+          fi
+          mkdir -p "$RUNNER_TEMP/rendered"
+          cp Formula/beadhive.rb "$RUNNER_TEMP/rendered/beadhive.rb"
 
+      - name: Hand the rendered formula on
+        uses: actions/upload-artifact@v4
+        with:
+          name: rendered-formula
+          path: ${{ runner.temp }}/rendered/beadhive.rb
+          if-no-files-found: error
+          retention-days: 7
+
+  pour:
+    needs: render
+    if: needs.render.outputs.changed == 'true'
+    strategy:
+      fail-fast: true
+      matrix:
+        # The same legs as tests.yml: Apple Silicon macOS and x86_64 Linux.
+        os: [ macos-26 ]
+        include:
+          - os: ubuntu-latest
+            container:
+              image: ghcr.io/homebrew/brew:main
+              options: --privileged
+    runs-on: ${{ matrix.os }}
+    container: ${{ matrix.container }}
+    permissions:
+      contents: read
+    steps:
       - name: Set up Homebrew
         uses: Homebrew/actions/setup-homebrew@1f8e202ffddf94def7f42f6fa3a482e821489f9c # 2026.07.10.1
         with:
           token: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Promote formula to PyPI release
-        run: python3 scripts/promote-pypi-version.py ${{ steps.version.outputs.version }}
+      - name: Fetch the rendered formula
+        uses: actions/download-artifact@v4
+        with:
+          name: rendered-formula
+          path: ${{ runner.temp }}/rendered
 
-      - name: Regenerate Python resource blocks
+      - name: Pour the rendered formula's bottle and test it
         run: |
-          # Expose the checked-out working copy as the beadhive/tap tap so
-          # update-python-resources edits these files in place.
-          mkdir -p "$(brew --repository)/Library/Taps/beadhive"
-          ln -sfn "$GITHUB_WORKSPACE" "$(brew --repository)/Library/Taps/beadhive/homebrew-tap"
-          # --ignore-main-package-cooldown: this run fires minutes after WE
-          # publish to PyPI, always inside brew's 24h supply-chain cooldown
-          # (--uploaded-prior-to=P1D). Our own just-published package is
-          # trusted; dependencies still respect the cooldown.
-          brew update-python-resources --ignore-main-package-cooldown beadhive/tap/beadhive
+          tap="$(brew --repository beadhive/tap)"
+          cp "$RUNNER_TEMP/rendered/beadhive.rb" "$tap/Formula/beadhive.rb"
+          "$tap/scripts/pour-test.sh"
 
-      - name: Read promoted version from formula
-        id: promoted
-        run: |
-          version="$(sed -n 's|.*/beadhive-\(.*\)\.tar\.gz.*|\1|p' Formula/beadhive.rb | head -1)"
-          echo "version=$version" >> "$GITHUB_OUTPUT"
+  commit:
+    needs: [ render, pour ]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read  # the commit uses the app token below, not GITHUB_TOKEN
+    steps:
+      - name: Fetch the rendered formula
+        uses: actions/download-artifact@v4
+        with:
+          name: rendered-formula
+          path: ${{ runner.temp }}/rendered
 
-      - name: Suspend setup-homebrew git auth
-        # setup-homebrew configures a github.com auth extraheader; git would
-        # send it alongside create-pull-request's own token header and the
-        # server rejects the pair (400 "Duplicate header: Authorization").
-        # Saved and restored below so setup-homebrew's post-cleanup (which
-        # unsets it, failing if absent) still succeeds.
-        run: |
-          git config --global --get-all 'http.https://github.com/.extraheader' > /tmp/gh-extraheader || true
-          git config --global --unset-all 'http.https://github.com/.extraheader' || true
-          git config --unset-all 'http.https://github.com/.extraheader' || true
-
-      - name: Mint bump token
+      - name: Mint commit token
         id: app-token
-        uses: actions/create-github-app-token@fee1f7d63c2ff003460e3d139729b119787bc349 # v2.2.2
+        uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
         with:
           app-id: ${{ secrets.AUTOMATION_APP_ID }}
           private-key: ${{ secrets.AUTOMATION_APP_PRIVATE_KEY }}
           permission-contents: write
-          permission-pull-requests: write
-          permission-issues: write
 
-      - name: Open bump PR
-        uses: peter-evans/create-pull-request@v7
-        with:
-          token: ${{ steps.app-token.outputs.token }}
-          # Commit via the GitHub API as the app so the bump commit is
-          # signature-verified — main's ruleset requires signed commits.
-          sign-commits: true
-          branch: bump/beadhive-${{ steps.promoted.outputs.version }}
-          title: "beadhive ${{ steps.promoted.outputs.version }}"
-          commit-message: "beadhive ${{ steps.promoted.outputs.version }}"
-          body: |
-            Automated bump to the `beadhive` release now live on PyPI.
-
-            Once `brew test-bot` is green, auto-label.yml adds the `pr-pull`
-            label and publish.yml uploads the bottles and lands this on main.
-          labels: automated-bump
-          delete-branch: true
-
-      - name: Restore setup-homebrew git auth
-        if: always()
+      - name: Commit the formula (signed by GitHub, guarded by the run's head)
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          BRANCH: ${{ github.ref_name }}
+          HEAD_OID: ${{ github.sha }}
+          VERSION: ${{ needs.render.outputs.version }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
-          while IFS= read -r h; do
-            [ -n "$h" ] && git config --global --add 'http.https://github.com/.extraheader' "$h"
-          done < /tmp/gh-extraheader || true
+          python3 - "$RUNNER_TEMP/rendered/beadhive.rb" > "$RUNNER_TEMP/commit.json" <<'PY'
+          import base64, json, os, sys
+          content = base64.b64encode(open(sys.argv[1], "rb").read()).decode()
+          mutation = (
+              "mutation($input: CreateCommitOnBranchInput!) {"
+              " createCommitOnBranch(input: $input) { commit { oid url } } }"
+          )
+          body = (
+              "Rendered from the release's formula data and poured from its bottle on\n"
+              f"every bottled platform before this commit: {os.environ['RUN_URL']}"
+          )
+          print(json.dumps({"query": mutation, "variables": {"input": {
+              "branch": {
+                  "repositoryNameWithOwner": os.environ["GITHUB_REPOSITORY"],
+                  "branchName": os.environ["BRANCH"],
+              },
+              "expectedHeadOid": os.environ["HEAD_OID"],
+              "message": {"headline": f"beadhive {os.environ['VERSION']}", "body": body},
+              "fileChanges": {"additions": [
+                  {"path": "Formula/beadhive.rb", "contents": content},
+              ]},
+          }}}))
+          PY
+          gh api graphql --input "$RUNNER_TEMP/commit.json" \
+            --jq '.data.createCommitOnBranch.commit | "committed \(.oid) \(.url)"'

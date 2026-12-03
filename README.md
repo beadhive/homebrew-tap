@@ -37,8 +37,18 @@ archives, repacks them into bottles (`scripts/brew-bottle.py` there), attests al
 publishes them on the beadhive GitHub Release `v<version>` together with the archives and the
 checksum list, and only then dispatches `beadhive-release` here with the formula data. `bump.yml`
 renders it into `Formula/beadhive.rb` (`scripts/promote-shim-release.py`: the checksum list's
-`url`, each platform's `shim` resource and the `bottle do` block) and opens a bump PR. Nothing is
-built or bottled in this repo.
+`url`, each platform's `shim` resource and the `bottle do` block), pours the rendered formula from
+its bottle and runs `brew test` on Apple Silicon macOS and x86_64 Linux, and only if both pass
+commits `beadhive <version>` straight to `main` as the beadhive-automation app (a GitHub-signed
+commit, refused if `main` moved during the run). This tap takes no pull requests. Nothing is built
+or bottled in this repo, and `tests.yml` pours `main` again on every push.
+
+If a release's dispatch is missed, run `bump.yml` by hand with that release's formula data (the
+`shim-bottles` artifact of its beadhive release run, kept 7 days):
+
+```sh
+gh workflow run bump.yml --repo beadhive/homebrew-tap -f formula_data="$(cat formula-data.json)"
+```
 
 By hand, from the formula data a release produced (the JSON `brew-bottle.py manifest` writes):
 
