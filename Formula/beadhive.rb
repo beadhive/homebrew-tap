@@ -11,15 +11,15 @@ class Beadhive < Formula
   homepage "https://github.com/beadhive/beadhive"
   # The release's checksum list: a platform-independent `url` (Homebrew allows a per-platform
   # one only as a resource). The binary is the `shim` resource below.
-  url "https://github.com/beadhive/beadhive/releases/download/v0.45.1/sha256.sum"
-  sha256 "f1adaa6b8c31855d9cc77cc995bdf79a9f64be2c6946b399a16e64428370c16d"
+  url "https://github.com/beadhive/beadhive/releases/download/v0.45.2/sha256.sum"
+  sha256 "423102dfe685e6dc87fd0c11d414da7bb27b4e1b167797ba1b6b0b84acd7646a"
   license "MIT"
 
   bottle do
-    root_url "https://github.com/beadhive/beadhive/releases/download/v0.45.1"
-    sha256 cellar: :any_skip_relocation, arm64_sonoma: "a589833208a1400d64045fdc8d905d87d97d2cc89a12fbeffe14039e0bcf6e36"
-    sha256 cellar: :any_skip_relocation, arm64_linux:  "1e141bfdffb228684ffda167f14ff5984f80cd6107e686d12374552f7ab0aa52"
-    sha256 cellar: :any_skip_relocation, x86_64_linux: "fa2f6f65878ef9631be3ba2e423bcc811e126abfc47c9d68ff7acfe1b44b5b67"
+    root_url "https://github.com/beadhive/beadhive/releases/download/v0.45.2"
+    sha256 cellar: :any_skip_relocation, arm64_sonoma: "f5a5b4cd21356a0978687e8b7047704df20faf4b3d1aab4fa54f6845caefc445"
+    sha256 cellar: :any_skip_relocation, arm64_linux:  "6efc79ee64030f21c6639bc7fbd8c1986a7173feae810ac07bf00815f1689906"
+    sha256 cellar: :any_skip_relocation, x86_64_linux: "3bfe9da4b5b118eef6a47933b6314bb0360b90783d0ecb481fb752a1299c8627"
   end
 
   # The standalone shim installs its payload with a uv at or above 0.12.1 (ADR A12, point 4).
@@ -34,22 +34,22 @@ class Beadhive < Formula
     depends_on arch: :arm64
 
     resource "shim" do
-      url "https://github.com/beadhive/beadhive/releases/download/v0.45.1/beadhive-aarch64-apple-darwin.tar.xz"
-      sha256 "f75bfbf04c52226e33a933fc476b9d99a401a14283ed1624555b09690616ddd1"
+      url "https://github.com/beadhive/beadhive/releases/download/v0.45.2/beadhive-aarch64-apple-darwin.tar.xz"
+      sha256 "2f41ebad50ea473d4c0e29419d2f45857d3a6f2509ede321c0494bc5f63e0982"
     end
   end
 
   on_linux do
     on_arm do
       resource "shim" do
-        url "https://github.com/beadhive/beadhive/releases/download/v0.45.1/beadhive-aarch64-unknown-linux-gnu.tar.xz"
-        sha256 "321edc2f3d244dba191e5e246153591eba7903c570c2e9d9cb6784d411515ee7"
+        url "https://github.com/beadhive/beadhive/releases/download/v0.45.2/beadhive-aarch64-unknown-linux-gnu.tar.xz"
+        sha256 "61067ecf7bc2b85e5fc5fcbdc9008687cb3724f66c2498ba9317ffca25f4568d"
       end
     end
     on_intel do
       resource "shim" do
-        url "https://github.com/beadhive/beadhive/releases/download/v0.45.1/beadhive-x86_64-unknown-linux-gnu.tar.xz"
-        sha256 "60689a44cbd33f31ad37ab2ac9214cca7096add833000e0a79e16122c4669092"
+        url "https://github.com/beadhive/beadhive/releases/download/v0.45.2/beadhive-x86_64-unknown-linux-gnu.tar.xz"
+        sha256 "66a0cd6be4b37db09c8c162b1b4d50c5b8b4b82d1fd82ca9adeef68ba2766daf"
       end
     end
   end
